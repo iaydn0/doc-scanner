@@ -1,0 +1,7 @@
+results/
+captures/
+images/input/
+images/ground_truth/
+__pycache__/
+*.pyc
+.env
