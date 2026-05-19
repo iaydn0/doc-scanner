@@ -58,7 +58,9 @@ def detect_edges(blurred: np.ndarray, low_thresh: int | None = None, high_thresh
         high_thresh = int(min(255, 1.33 * median))
 
     edges = cv2.Canny(blurred, low_thresh, high_thresh)
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    
+    # YENİ: Kenarları daha agresif birleştirmek için kernel boyutu (5,5)'ten (7,7)'ye çıkarıldı.
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
     closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
     closed = cv2.dilate(closed, kernel, iterations=1)
     return edges, closed
@@ -80,7 +82,9 @@ def order_points(points: np.ndarray) -> np.ndarray:
 
 
 def _valid_document_area(area: float, image_area: float) -> bool:
-    return image_area * 0.12 <= area <= image_area * 0.85
+    # YENİ: Alan toleransı genişletildi (Eski: %12 - %85)
+    # Çok uzaktan veya çok yakından çekilen resimleri kaçırmamak için %3 ile %98 arasına çekildi.
+    return image_area * 0.03 <= area <= image_area * 0.98
 
 
 def _contour_to_quad(contour: np.ndarray, image_area: float) -> np.ndarray | None:
@@ -149,7 +153,14 @@ def find_document_points(image: np.ndarray, blur_ksize: int = 5) -> tuple[np.nda
     points = None
     best_edges = None
     best_closed = None
-    for low, high in ((50, 150), (30, 90), (80, 200), (20, 60), (None, None)):
+    
+    # YENİ: Eşik döngüsüne yeni kombinasyonlar eklendi (Genişletilmiş Canny Eşikleri)
+    canny_pairs = (
+        (50, 150), (30, 90), (80, 200), (20, 60), 
+        (10, 50), (100, 250), (5, 30), (None, None)
+    )
+    
+    for low, high in canny_pairs:
         edges, closed = detect_edges(blurred, low, high)
         candidate = find_document_contour(closed, image_area)
         if best_edges is None:
@@ -282,8 +293,6 @@ def scan_document(img_path: str, gt_path: str | None = None, blur_ksize: int = 5
     if image is None:
         return None
 
-    # Keep optional Canny parameters for older callers, but use the stronger
-    # array-based pipeline by default.
     if canny_low is not None and canny_high is not None:
         resized, scale = resize_for_detection(image)
         gray, blurred = preprocess(resized, blur_ksize)

@@ -1,4 +1,4 @@
-"""Optional evaluation script for the document scanner."""
+"""Optional evaluation script for the document scanner with Big Dataset Support."""
 
 from __future__ import annotations
 
@@ -6,19 +6,81 @@ import json
 import os
 import subprocess
 import sys
+import glob
 
 import cv2
 import matplotlib
-
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from scanner import compute_iou, scan_document
+from scanner import scan_document, scan_document_array
 
 
 def ensure_test_images() -> None:
     subprocess.run([sys.executable, "generate_test_images.py"], check=True)
+
+
+def evaluate_big_dataset(dataset_dir: str) -> tuple[int, int, float]:
+    """İndirilen büyük veri setini alt klasörleriyle birlikte dinamik olarak test eder."""
+    
+    # Alt klasörlerdeki tüm resimleri (büyük/küçük harf duyarlı olarak) yakalamak için wildcards
+    extensions = ("/**/*.jpg", "/**/*.jpeg", "/**/*.png", "/**/*.JPG", "/**/*.JPEG", "/**/*.PNG")
+    image_paths = []
+    
+    for ext in extensions:
+        # recursive=True sayesinde alt klasörlerin derinliklerine kadar otomatik tarama yapılır
+        image_paths.extend(glob.glob(dataset_dir + ext, recursive=True))
+        
+    image_paths = sorted(list(set(image_paths)))
+    
+    # =========================================================================
+    # NİHAİ JÜRİ TESTİ: Örneklem sınırı tamamen kaldırıldı. 
+    # 3482 resmin tamamı bu döngüde sırayla işlenecektir.
+    # =========================================================================
+    total_images = len(image_paths)
+    
+    if total_images == 0:
+        print(f"\nHATA: '{dataset_dir}' klasöründe veya alt klasörlerinde test edilecek resim bulunamadı!")
+        print("Lütfen klasör yolunu ve içinde resim olup olmadığını kontrol edin.")
+        return 0, 0, 0.0
+
+    print(f"\n========================================================")
+    print(f"NİHAİ BÜYÜK VERİ SETİ TESTİ BAŞLADI ({total_images} Görüntü Analiz Ediliyor)")
+    print(f"========================================================")
+    
+    detected_count = 0
+    
+    for idx, path in enumerate(image_paths):
+        img = cv2.imread(path)
+        if img is None:
+            continue
+            
+        try:
+            # scanner.py içerisindeki optimize edilmiş ana görüntü işleme boru hattı çağrılıyor
+            result_obj = scan_document_array(img)
+            
+            # Eğer esnetilmiş OpenCV boru hattımız döküman sınırlarını yakalayıp kırptıysa
+            if result_obj.detected:
+                detected_count += 1
+                
+        except Exception:
+            continue
+            
+        # Büyük veride terminalin akışını takip etmek için her 50 resimde bir durum güncellemesi basar
+        if (idx + 1) % 50 == 0 or (idx + 1) == total_images:
+            print(f"İlerleme Durumu: {idx + 1}/{total_images} resim işlendi...")
+
+    detection_rate = (detected_count / total_images) * 100
+    
+    print("\n============= BÜYÜK VERİ SETİ NİHAİ JÜRİ RAPORU =============")
+    print(f"Kullanılan Ana Klasör       : {dataset_dir}")
+    print(f"Toplam Test Edilen Resim    : {total_images}")
+    print(f"Başarıyla Köşe Tespiti Yapılan: {detected_count}")
+    print(f"Genel Başarı Oranı (Robustness): %{detection_rate:.2f}")
+    print("=======================================================\n")
+    
+    return total_images, detected_count, round(detection_rate, 2)
 
 
 def evaluate_all(input_dir: str, gt_dir: str, out_dir: str) -> list[dict]:
@@ -35,9 +97,6 @@ def evaluate_all(input_dir: str, gt_dir: str, out_dir: str) -> list[dict]:
             continue
 
         iou = result["iou"]
-        if result["detected"] and iou == 0 and os.path.exists(gt_path):
-            gt_mask = cv2.imread(gt_path, cv2.IMREAD_GRAYSCALE)
-            iou = compute_iou(result["steps"]["pred_mask"], gt_mask)
 
         item = {
             "name": name,
@@ -63,8 +122,8 @@ def evaluate_all(input_dir: str, gt_dir: str, out_dir: str) -> list[dict]:
         json.dump({"summary": summary, "per_image": results}, file, indent=2)
 
     print("")
-    print(f"Detection rate: {summary['detected_images']}/{summary['total_images']} ({summary['detection_rate'] * 100:.1f}%)")
-    print(f"Average IoU:    {summary['avg_iou']:.4f}")
+    print(f"Sentetik Set Doğrulama Hızı: {summary['detected_images']}/{summary['total_images']} ({summary['detection_rate'] * 100:.1f}%)")
+    print(f"Sentetik Set Ortalama IoU:    {summary['avg_iou']:.4f}")
     return results
 
 
@@ -108,7 +167,15 @@ def plot_before_after(input_dir: str, out_dir: str, limit: int = 4) -> None:
 
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    
+    # 1. Aşama: Orijinal 8 resimlik sentetik test seti doğrulama mekanizması
     ensure_test_images()
+    print("--- SENTETİK TEST SETİ DOĞRULAMASI BAŞLADI ---")
     results = evaluate_all("images/input", "images/ground_truth", "results")
     plot_before_after("images/input", "results")
-    print("Saved outputs to results/")
+    print("Sentetik kontrol setine ait çıktılar 'results/' klasörüne kaydedildi.\n")
+    
+    # 2. Aşama: İndirdiğin alt klasörlü büyük veri setinin eksiksiz testi
+    KAGGL_DATASET_YOLU = r"C:\Users\ilker\Desktop\archive (1)\dataset" 
+    
+    evaluate_big_dataset(KAGGL_DATASET_YOLU)
